@@ -387,6 +387,14 @@ class RTC(Experiment):
         tone_z, tone_t = [], []
         pe_z,   pe_t   = [], []
 
+        def _finite_event_time(value):
+            """Return a finite scalar event time, or None if it is invalid."""
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                return None
+            return value if np.isfinite(value) else None
+
         # 4) loop trials
         for _, row in df.iterrows():
             trial = row['trial']
@@ -401,9 +409,25 @@ class RTC(Experiment):
                 tt.append(tone_axis.copy())
             else:
                 for cue in cues:
-                    mask = (ts >= cue - pre_time) & (ts <= cue + post_time)
-                    rel  = ts[mask] - cue
-                    sig  = zs[mask]
+                    cue = _finite_event_time(cue)
+                    if cue is None:
+                        tz.append(np.full(tone_axis.shape, np.nan, dtype=float))
+                        tt.append(tone_axis.copy())
+                        continue
+
+                    mask = (
+                        np.isfinite(ts)
+                        & np.isfinite(zs)
+                        & (ts >= cue - pre_time)
+                        & (ts <= cue + post_time)
+                    )
+                    if mask.sum() < 2:
+                        tz.append(np.full(tone_axis.shape, np.nan, dtype=float))
+                        tt.append(tone_axis.copy())
+                        continue
+
+                    rel = ts[mask] - cue
+                    sig = zs[mask]
                     interp = np.interp(tone_axis, rel, sig,
                                     left=np.nan, right=np.nan)
                     tz.append(interp)
@@ -419,17 +443,29 @@ class RTC(Experiment):
                 pt.append(pe_axis.copy())
             else:
                 for i, pe in enumerate(pes):
-                    if pe is None or (isinstance(pe,float) and np.isnan(pe)):
-                        pz.append(np.full_like(pe_axis, np.nan))
+                    pe = _finite_event_time(pe)
+                    if pe is None:
+                        pz.append(np.full(pe_axis.shape, np.nan, dtype=float))
                         pt.append(pe_axis.copy())
-                    else:
-                        mask = (ts >= pe) & (ts <= pe + post_time)
-                        rel  = ts[mask] - pe
-                        sig  = zs[mask]
-                        interp = np.interp(pe_axis, rel, sig,
-                                        left=np.nan, right=np.nan)
-                        pz.append(interp)
+                        continue
+
+                    mask = (
+                        np.isfinite(ts)
+                        & np.isfinite(zs)
+                        & (ts >= pe)
+                        & (ts <= pe + post_time)
+                    )
+                    if mask.sum() < 2:
+                        pz.append(np.full(pe_axis.shape, np.nan, dtype=float))
                         pt.append(pe_axis.copy())
+                        continue
+
+                    rel = ts[mask] - pe
+                    sig = zs[mask]
+                    interp = np.interp(pe_axis, rel, sig,
+                                    left=np.nan, right=np.nan)
+                    pz.append(interp)
+                    pt.append(pe_axis.copy())
             pe_z.append(pz)
             pe_t.append(pt)
 
@@ -711,7 +747,7 @@ class RTC(Experiment):
 
                 seg   = a[mask]; seg_t = t0[mask]
                 if seg.size and not np.all(np.isnan(seg)):
-                    aucs.append(np.trapz(seg, seg_t))
+                    aucs.append(np.trapezoid(seg, seg_t))
                     idx = np.nanargmax(seg)
                     maxs.append(seg[idx])
                     times.append(seg_t[idx])
